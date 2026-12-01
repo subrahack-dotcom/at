@@ -65,6 +65,9 @@ export interface Order {
   botTokenHint: string | null;
   paymentStatus?: "paid" | "unpaid";
   paymentNote?: string;
+  /** When the order was paid, and when the paid month ends. */
+  paidAt?: string | null;
+  expiresAt?: string | null;
   createdAt: string;
 }
 
@@ -145,3 +148,28 @@ export const lowestPrice = (p: Product) =>
 /** BotFather token shape: numeric bot id, colon, 30–50 url-safe characters. Checked again in the database. */
 export const BOT_TOKEN_PATTERN = /^[0-9]{5,15}:[A-Za-z0-9_-]{30,50}$/;
 export const isBotToken = (t: string) => BOT_TOKEN_PATTERN.test(t.trim());
+
+/** A product keeps between MIN_PLANS and MAX_PLANS plans; the admin adds or removes them. */
+export const MIN_PLANS = 1;
+export const MAX_PLANS = 6;
+
+export const newPlan = (productId: string, name = "New plan", price = 99): Plan => ({
+  id: `${productId}-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`,
+  name,
+  price,
+  features: ["Deployment by us", "Hosting included"],
+  highlight: false,
+});
+
+export const canAddPlan = (plans: Plan[]) => plans.length < MAX_PLANS;
+export const canRemovePlan = (plans: Plan[]) => plans.length > MIN_PLANS;
+
+/** Why a plan list cannot be saved, or null when it is fine. Orders find a plan by name, so names must differ. */
+export const planListError = (plans: Plan[]): string | null => {
+  if (plans.length < MIN_PLANS) return "Add at least one plan";
+  if (plans.length > MAX_PLANS) return `A product can have at most ${MAX_PLANS} plans`;
+  if (plans.some((p) => !p.name.trim() || !(p.price > 0))) return "Every plan needs a name and a price above 0";
+  const names = plans.map((p) => p.name.trim().toLowerCase());
+  if (new Set(names).size !== names.length) return "Each plan needs a different name";
+  return null;
+};

@@ -41,8 +41,10 @@ async function request<T>(path: string, init: RequestInit = {}, admin = false): 
   if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
   if (token) headers.set("Authorization", `Bearer ${token}`);
 
-  const res = await fetch(`${base}${path}`, { ...init, headers });
-  const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
+  const res = await fetch(`${base}${path}`, { ...init, headers, cache: "no-store", signal: init.signal ?? AbortSignal.timeout(path === "/api/admin/emails/send" ? 300_000 : 30_000) });
+  const data = (await res.json().catch(() => {
+    throw new Error("The server returned an invalid response. Please try again.");
+  })) as { error?: string } & T;
   if (!res.ok) {
     if (admin && res.status === 401 && path !== "/api/admin/login") {
       setAdminToken(null);
@@ -70,18 +72,78 @@ export interface CustomerRow {
   email: string;
   joinedAt: string;
   isAdmin: boolean;
+  banned: boolean;
+  banReason: string;
   orderCount: number;
   totalPaid: number;
   lastOrderAt: string | null;
 }
 
+export interface UserNotification {
+  id: string;
+  kind: "warning" | "notice";
+  message: string;
+  seen: boolean;
+  createdAt: string;
+}
+
+export type EmailTemplateId = "plan_expiry" | "announcement";
+export type EmailAudience = "one" | "all" | "expiring";
+
+export interface ExpiringSubscription {
+  userId: string;
+  name: string;
+  email: string;
+  orderId: string;
+  productName: string;
+  planName: string;
+  price: number;
+  expiresAt: string;
+}
+
+export interface AdminEmailInput {
+  template: EmailTemplateId;
+  audience: EmailAudience;
+  userId?: string;
+  days?: number;
+  subject?: string;
+  message?: string;
+}
+
+export interface AdminEmailResult {
+  total: number;
+  sent: number;
+  failed: number;
+  failures: { email: string; error: string }[];
+}
+
 export const apiClient = {
+  getExpiringSubscriptions: (days: number) =>
+    request<{ subscriptions: ExpiringSubscription[] }>(`/api/admin/emails/expiring?days=${days}`, {}, true),
+  sendAdminEmail: (input: AdminEmailInput) =>
+    request<AdminEmailResult>("/api/admin/emails/send", { method: "POST", body: JSON.stringify(input) }, true),
+  sendNotification: (userId: string, kind: UserNotification["kind"], message: string) =>
+    request<{ ok: true }>(
+      `/api/admin/users/${userId}/notifications`,
+      { method: "POST", body: JSON.stringify({ kind, message }) },
+      true,
+    ),
+  getNotifications: () => request<{ notifications: UserNotification[] }>("/api/notifications"),
+  markNotificationSeen: (id: string) => request<{ ok: true }>(`/api/notifications/${id}/seen`, { method: "POST" }),
+  deleteNotification: (id: string) => request<{ ok: true }>(`/api/notifications/${id}`, { method: "DELETE" }),
+  clearNotifications: () => request<{ ok: true }>("/api/notifications", { method: "DELETE" }),
   getPublic: () => request<{ products: Product[]; settings: SiteSettings | null }>("/api/public"),
   getCustomers: () => request<{ customers: CustomerRow[] }>("/api/admin/customers", {}, true),
   markOrderPaid: (id: string, note: string) =>
     request<{ ok: true }>(`/api/admin/orders/${id}/mark-paid`, { method: "POST", body: JSON.stringify({ note }) }, true),
   setAdminRole: (userId: string, admin: boolean) =>
     request<{ ok: true }>(`/api/admin/users/${userId}/admin`, { method: admin ? "POST" : "DELETE" }, true),
+  setBan: (userId: string, banned: boolean, reason = "") =>
+    request<{ ok: true }>(
+      `/api/admin/users/${userId}/ban`,
+      banned ? { method: "POST", body: JSON.stringify({ reason }) } : { method: "DELETE" },
+      true,
+    ),
   adminLogin: (input: { username: string; password: string }) =>
     request<{ token: string }>("/api/admin/login", { method: "POST", body: JSON.stringify(input) }, true),
   adminMe: () => request<{ isAdmin: boolean }>("/api/admin/me", {}, true),

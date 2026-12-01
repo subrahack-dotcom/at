@@ -48,17 +48,19 @@ interface AppStore {
   setReturnTo: (slug: string | null) => void;
   placeOrder: (input: NewOrder) => Promise<boolean>;
   submitRequest: (input: NewRequest) => Promise<boolean>;
-  saveProduct: (product: Product) => Promise<void>;
-  deleteProduct: (id: string) => Promise<void>;
+  saveProduct: (product: Product) => Promise<boolean>;
+  deleteProduct: (id: string) => Promise<boolean>;
   setOrderStatus: (id: string, status: OrderStatus) => Promise<void>;
   setRequestStatus: (id: string, status: RequestStatus) => Promise<void>;
-  updateSettings: (patch: Partial<SiteSettings>) => Promise<void>;
+  updateSettings: (patch: Partial<SiteSettings>) => Promise<boolean>;
   /** Saves the customer's BotFather token for their order; returns the masked hint or null. */
   connectBot: (orderId: string, token: string) => Promise<string | null>;
   /** Admin only: reads the full token for an order. */
   revealBotToken: (orderId: string) => Promise<string | null>;
 }
 
+const NO_ORDERS: Order[] = [];
+const NO_REQUESTS: CustomRequest[] = [];
 const rootApi = getRouteApi("__root__");
 const AppStoreContext = createContext<AppStore | null>(null);
 
@@ -153,9 +155,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   );
 
   const products = (isAdmin ? allProductsQ.data : undefined) ?? publicData.products;
-  const settings = withHeroDefaults(publicData.settings);
-  const orders = ordersQ.data ?? [];
-  const requests = requestsQ.data ?? [];
+  // Stable references: a new array or object here would re-render every page on each update.
+  const settings = useMemo(() => withHeroDefaults(publicData.settings), [publicData.settings]);
+  const orders = ordersQ.data ?? NO_ORDERS;
+  const requests = requestsQ.data ?? NO_REQUESTS;
 
   const value = useMemo<AppStore>(
     () => {
@@ -172,8 +175,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       user,
       isAdmin,
       adminReady: authReady,
-      adminOrders: isAdmin ? adminOrdersQ.data ?? [] : [],
-      adminRequests: isAdmin ? adminRequestsQ.data ?? [] : [],
+      adminOrders: isAdmin ? adminOrdersQ.data ?? NO_ORDERS : NO_ORDERS,
+      adminRequests: isAdmin ? adminRequestsQ.data ?? NO_REQUESTS : NO_REQUESTS,
       adminLogin: async (usernameOrEmail, password) => {
         const id = usernameOrEmail.trim();
         try {
@@ -302,16 +305,20 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         try {
           await apiClient.saveProduct(product, sort);
           await refreshPublic();
+          return true;
         } catch (err) {
           fail(errMsg(err, "Could not save the product."), err instanceof Error ? err : null);
+          return false;
         }
       },
       deleteProduct: async (id) => {
         try {
           await apiClient.deleteProduct(id);
           await refreshPublic();
+          return true;
         } catch (err) {
           fail("Could not delete the product.", err instanceof Error ? err : null);
+          return false;
         }
       },
       setOrderStatus: async (id, status) => {
@@ -334,8 +341,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         try {
           await apiClient.updateSettings(patch);
           await refreshPublic();
+          return true;
         } catch (err) {
           fail("Could not save the site text.", err instanceof Error ? err : null);
+          return false;
         }
       },
       connectBot: async (orderId, token) => {

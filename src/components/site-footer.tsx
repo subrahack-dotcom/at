@@ -18,14 +18,14 @@ export function SiteFooter() {
           <p className="mt-3 max-w-xs text-sm text-muted-foreground">
             Telegram bots and websites as a managed service. You choose, we run it.
           </p>
-          <a
+          {settings.supportTelegram ? <a
             href={`https://t.me/${settings.supportTelegram}`}
             target="_blank"
             rel="noreferrer"
             className="mt-4 inline-flex items-center gap-2 text-sm font-semibold text-primary"
           >
             <Send className="size-4" aria-hidden="true" /> @{settings.supportTelegram}
-          </a>
+          </a> : null}
         </div>
         <div className="flex flex-col gap-2.5">
           <p className="text-sm font-bold">Explore</p>

@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { format, parseISO } from "date-fns";
-import { BadgeCheck, ImagePlus, Palette, Search, ShieldCheck, Upload, Users, Copy, Eye, EyeOff, KeyRound, LockKeyhole, ClipboardList, IndianRupee, Inbox, Package, Pencil, Plus, Trash2, Type } from "lucide-react";
+import { BadgeCheck, Ban, Bell, TriangleAlert, Mail, Palette, Search, ShieldCheck, Users, Copy, Eye, EyeOff, KeyRound, LockKeyhole, ClipboardList, IndianRupee, Inbox, Package, Pencil, Plus, Trash2, Type } from "lucide-react";
 import { toast } from "sonner";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
@@ -11,6 +11,8 @@ import { THEME_IDS, dailyTheme } from "@/lib/daily-theme";
 import { THEME_LOGOS } from "@/lib/theme-logos";
 
 import { ProductIcon, hueStyle } from "@/components/product-icon";
+import { AdminEmailCenter } from "@/components/admin-email-center";
+import { ProductPhotoField } from "@/components/product-photo-field";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -21,17 +23,34 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useAppStore } from "@/lib/app-store";
 import {
+  DEFAULT_BUYER_FILTERS,
+  buyerPlans,
+  buyerProducts,
+  buyerStatus,
+  daysLeft,
+  listBuyers,
+  paidOrders,
+  type BuyerFilters,
+  type BuyerSort,
+  type BuyerStatus,
+} from "@/lib/buyers";
+import {
   HUES,
   ICON_KEYS,
   ORDER_STATUSES,
   REQUEST_STATUSES,
+  canAddPlan,
+  canRemovePlan,
   formatINR,
   lowestPrice,
+  newPlan,
+  planListError,
   optimizedImage,
   slugify,
   type Hue,
   type IconKey,
   type Kind,
+  type Order,
   type OrderStatus,
   type Plan,
   type Product,
@@ -42,9 +61,9 @@ export const Route = createFileRoute("/admin")({
   head: () => ({
     meta: [
       { title: "Admin panel | ApnaTech" },
-      { name: "description", content: "Manage ApnaTech products, plans, orders, requests and site text." },
+      { name: "description", content: "Manage ApnaTech products, plans, orders, customer emails and site text." },
       { property: "og:title", content: "Admin panel | ApnaTech" },
-      { property: "og:description", content: "Manage ApnaTech products, plans, orders, requests and site text." },
+      { property: "og:description", content: "Manage ApnaTech products, plans, orders, customer emails and site text." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
       { name: "robots", content: "noindex" },
@@ -165,6 +184,7 @@ function AdminPanel() {
   // The sheet keeps its last product while it animates closed.
   const [editing, setEditingProduct] = useState<Product | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [savingProduct, setSavingProduct] = useState(false);
   const setEditing = (p: Product | null) => {
     if (p) setEditingProduct(p);
     setSheetOpen(p !== null);
@@ -182,7 +202,9 @@ function AdminPanel() {
     { value: "products", label: "Products", icon: Package, count: store.products.length },
     { value: "orders", label: "Orders", icon: ClipboardList, count: store.orders.length },
     { value: "requests", label: "Requests", icon: Inbox, count: newRequests },
+    { value: "buyers", label: "Buyers", icon: BadgeCheck, count: paidOrders(store.orders).length },
     { value: "customers", label: "Customers", icon: Users, count: 0 },
+    { value: "emails", label: "Emails", icon: Mail, count: 0 },
     { value: "theme", label: "Theme", icon: Palette, count: 0 },
     { value: "site", label: "Site text", icon: Type, count: 0 },
   ];
@@ -261,8 +283,10 @@ function AdminPanel() {
                       className="rounded-xl text-destructive"
                       aria-label={`Delete ${p.name}`}
                       onClick={() => {
-                        store.deleteProduct(p.id);
-                        toast.success(`${p.name} deleted`);
+                        if (!window.confirm(`Delete ${p.name}? Customers will no longer see it in the store.`)) return;
+                        void store.deleteProduct(p.id).then((ok) => {
+                          if (ok) toast.success(`${p.name} deleted`);
+                        });
                       }}
                     >
                       <Trash2 />
@@ -349,8 +373,16 @@ function AdminPanel() {
           )}
         </TabsContent>
 
+        <TabsContent value="buyers" className="mt-4">
+          <BuyersTab orders={store.orders} />
+        </TabsContent>
+
         <TabsContent value="customers" className="mt-4">
           <CustomersTab orders={store.orders} />
+        </TabsContent>
+
+        <TabsContent value="emails" className="mt-4">
+          <AdminEmailCenter />
         </TabsContent>
 
         <TabsContent value="theme" className="mt-4 space-y-4">
@@ -374,10 +406,16 @@ function AdminPanel() {
               <ProductForm
                 key={editing.id}
                 initial={editing}
-                onSave={(p) => {
-                  store.saveProduct(p);
-                  setEditing(null);
-                  toast.success(`${p.name} saved`);
+                saving={savingProduct}
+                onSave={async (p) => {
+                  if (savingProduct) return;
+                  setSavingProduct(true);
+                  try {
+                    if (await store.saveProduct(p)) {
+                      setEditing(null);
+                      toast.success(`${p.name} saved`);
+                    }
+                  } finally { setSavingProduct(false); }
                 }}
               />
             ) : null}
@@ -391,7 +429,7 @@ function AdminPanel() {
 function SiteTextForm() {
   const { settings, updateSettings } = useAppStore();
 
-  function onSubmit(e: FormEvent<HTMLFormElement>) {
+  async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
     const get = (k: string, max: number) => String(f.get(k) ?? "").trim().slice(0, max);
@@ -400,7 +438,7 @@ function SiteTextForm() {
       toast.error("Brand name can't be empty");
       return;
     }
-    updateSettings({
+    const saved = await updateSettings({
       brandName,
       announcement: get("announcement", 140),
       heroTitle: get("heroTitle", 80),
@@ -408,7 +446,7 @@ function SiteTextForm() {
       heroSubtitle: get("heroSubtitle", 300),
       supportTelegram: get("supportTelegram", 40).replace(/^@/, ""),
     });
-    toast.success("Site text updated");
+    if (saved) toast.success("Site text updated");
   }
 
   const field = "h-12 rounded-xl";
@@ -449,23 +487,38 @@ function SiteTextForm() {
   );
 }
 
-function ProductForm({ initial, onSave }: { initial: Product; onSave: (p: Product) => void }) {
+function ProductForm({ initial, onSave, saving }: { initial: Product; onSave: (p: Product) => void; saving: boolean }) {
+  const { settings } = useAppStore();
+  const [photoUploading, setPhotoUploading] = useState(false);
   const [draft, setDraft] = useState(initial);
   const [featuresText, setFeaturesText] = useState(initial.features.join("\n"));
   const [planFeatures, setPlanFeatures] = useState(initial.plans.map((p) => p.features.join("\n")));
   const set = (patch: Partial<Product>) => setDraft((d) => ({ ...d, ...patch }));
   const setPlan = (i: number, patch: Partial<Plan>) =>
     setDraft((d) => ({ ...d, plans: d.plans.map((p, idx) => (idx === i ? { ...p, ...patch } : p)) }));
+  const addPlan = (name?: string, price?: number) => {
+    if (!canAddPlan(draft.plans)) return;
+    const plan = newPlan(draft.id, name, price);
+    setDraft((d) => ({ ...d, plans: [...d.plans, plan] }));
+    setPlanFeatures((prev) => [...prev, plan.features.join("\n")]);
+  };
+  const removePlan = (i: number) => {
+    if (!canRemovePlan(draft.plans)) return;
+    setDraft((d) => ({ ...d, plans: d.plans.filter((_, idx) => idx !== i) }));
+    setPlanFeatures((prev) => prev.filter((_, idx) => idx !== i));
+  };
 
   function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (photoUploading || saving) return;
     const name = draft.name.trim();
     if (name.length < 2) {
       toast.error("Please enter a product name");
       return;
     }
-    if (draft.plans.some((p) => !p.name.trim() || !(p.price > 0))) {
-      toast.error("Every plan needs a name and a price above 0");
+    const planError = planListError(draft.plans);
+    if (planError) {
+      toast.error(planError);
       return;
     }
     onSave({
@@ -546,7 +599,7 @@ function ProductForm({ initial, onSave }: { initial: Product; onSave: (p: Produc
           <Input id="p-delivery" value={draft.delivery} maxLength={40} onChange={(e) => set({ delivery: e.target.value })} className={field} />
         </div>
       </div>
-      <ImageField value={draft.imageUrl} onChange={(imageUrl) => set({ imageUrl })} />
+      <ProductPhotoField value={draft.imageUrl} cloudName={settings.cloudinaryCloudName} uploadPreset={settings.cloudinaryUploadPreset} onChange={(imageUrl) => set({ imageUrl })} onBusyChange={setPhotoUploading} />
       <div className="flex flex-wrap gap-6">
         <label className="flex items-center gap-2 text-sm">
           <Switch checked={draft.popular} onCheckedChange={(popular) => set({ popular })} /> Show as popular
@@ -560,6 +613,20 @@ function ProductForm({ initial, onSave }: { initial: Product; onSave: (p: Produc
         <legend className="font-display text-lg font-bold">Plans</legend>
         {draft.plans.map((p, i) => (
           <div key={p.id} className="space-y-3 rounded-2xl border border-border p-4">
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-sm font-bold">Plan {i + 1}</p>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="text-destructive"
+                disabled={!canRemovePlan(draft.plans)}
+                onClick={() => removePlan(i)}
+                aria-label={`Remove plan ${i + 1}`}
+              >
+                <Trash2 className="size-4" aria-hidden="true" /> Remove
+              </Button>
+            </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label htmlFor={`plan-name-${i}`}>Plan {i + 1} name</Label>
@@ -599,10 +666,22 @@ function ProductForm({ initial, onSave }: { initial: Product; onSave: (p: Produc
             </label>
           </div>
         ))}
+        {canAddPlan(draft.plans) ? (
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Button type="button" variant="outline" className="h-11 rounded-xl" onClick={() => addPlan()}>
+              <Plus className="size-4" aria-hidden="true" /> Add plan
+            </Button>
+            <Button type="button" variant="outline" className="h-11 rounded-xl" onClick={() => addPlan("Trial", 49)}>
+              <Plus className="size-4" aria-hidden="true" /> Add trial plan
+            </Button>
+          </div>
+        ) : (
+          <p className="text-sm text-muted-foreground">This product has the maximum number of plans.</p>
+        )}
       </fieldset>
 
-      <Button type="submit" variant="brand" size="xl" className="w-full">
-        Save product
+      <Button type="submit" variant="brand" size="xl" className="w-full" disabled={photoUploading || saving}>
+        {saving ? "Saving…" : "Save product"}
       </Button>
     </form>
   );
@@ -654,6 +733,110 @@ function PaymentCell({ orderId, paid, note }: { orderId: string; paid: boolean; 
   );
 }
 
+const BUYER_STATUS_LABEL: Record<BuyerStatus, { label: string; tone: string }> = {
+  active: { label: "Active", tone: "bg-success/15 text-success" },
+  expiring: { label: "Expiring soon", tone: "bg-gold/15 text-gold" },
+  expired: { label: "Expired", tone: "bg-destructive/15 text-destructive" },
+};
+
+/** Customers who have paid for a plan, with filters by product, plan and expiry. */
+function BuyersTab({ orders }: { orders: Order[] }) {
+  const [filters, setFilters] = useState<BuyerFilters>(DEFAULT_BUYER_FILTERS);
+  // Read once per mount so the list does not reshuffle while the admin is looking at it.
+  const [now] = useState(() => Date.now());
+  const set = (patch: Partial<BuyerFilters>) => setFilters((f) => ({ ...f, ...patch }));
+  const rows = listBuyers(orders, filters, now);
+  const total = paidOrders(orders).length;
+  const trigger = "h-11 rounded-xl";
+  const filtered = JSON.stringify(filters) !== JSON.stringify(DEFAULT_BUYER_FILTERS);
+
+  if (!total) return <p className="text-muted-foreground">No customer has paid for a plan yet.</p>;
+  return (
+    <div className="space-y-3">
+      <div className="relative">
+        <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+        <Input
+          aria-label="Search buyers"
+          placeholder="Search by name, email, project or Telegram"
+          value={filters.search}
+          onChange={(e) => set({ search: e.target.value })}
+          className="h-11 rounded-xl pl-9"
+        />
+      </div>
+      <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+        <Select value={filters.plan} onValueChange={(plan) => set({ plan })}>
+          <SelectTrigger aria-label="Plan" className={trigger}><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All plans</SelectItem>
+            {buyerPlans(orders).map((p) => <SelectItem key={p} value={p}>{p}</SelectItem>)}
+          </SelectContent>
+        </Select>
+        <Select value={filters.product} onValueChange={(product) => set({ product })}>
+          <SelectTrigger aria-label="Product" className={trigger}><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All products</SelectItem>
+            {buyerProducts(orders).map((p) => <SelectItem key={p} value={p}>{p}</SelectItem>)}
+          </SelectContent>
+        </Select>
+        <Select value={filters.status} onValueChange={(status) => set({ status: status as BuyerFilters["status"] })}>
+          <SelectTrigger aria-label="Expiry status" className={trigger}><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">Any expiry</SelectItem>
+            <SelectItem value="expiring">Expiring in 7 days</SelectItem>
+            <SelectItem value="expired">Expired</SelectItem>
+            <SelectItem value="active">Active</SelectItem>
+          </SelectContent>
+        </Select>
+        <Select value={filters.sort} onValueChange={(sort) => set({ sort: sort as BuyerSort })}>
+          <SelectTrigger aria-label="Sort buyers" className={trigger}><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="expiry-soonest">Expiry: soonest first</SelectItem>
+            <SelectItem value="expiry-latest">Expiry: latest first</SelectItem>
+            <SelectItem value="paid-newest">Paid: newest first</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="flex items-center justify-between gap-3 text-sm text-muted-foreground">
+        <p>Showing {rows.length} of {total} paid plans</p>
+        {filtered ? (
+          <Button type="button" variant="ghost" size="sm" onClick={() => setFilters(DEFAULT_BUYER_FILTERS)}>Clear filters</Button>
+        ) : null}
+      </div>
+      {rows.length ? (
+        <ul className="space-y-3">
+          {rows.map((o) => {
+            const status = BUYER_STATUS_LABEL[buyerStatus(o, now)];
+            const left = daysLeft(o, now);
+            return (
+              <li key={o.id} className="glass rounded-3xl p-4">
+                <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
+                  <div className="min-w-0">
+                    <h2 className="truncate font-bold">{o.customerName || "No name"}</h2>
+                    <p className="truncate text-sm text-muted-foreground">{o.customerEmail} · @{o.telegram}</p>
+                  </div>
+                  <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-bold whitespace-nowrap ${status.tone}`}>{status.label}</span>
+                </div>
+                <p className="mt-2 text-sm">
+                  <span className="font-semibold">{o.planName}</span> plan · {o.productName} · {formatINR(o.price)}/mo
+                </p>
+                <p className="mt-1 truncate text-sm text-muted-foreground">Project: {o.projectName}</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {o.paidAt ? `Paid ${day(o.paidAt)}` : "Paid"}
+                  {o.expiresAt
+                    ? ` · ${left !== null && left <= 0 ? "Expired" : "Expires"} ${day(o.expiresAt)}${left !== null && left > 0 ? ` (${left} ${left === 1 ? "day" : "days"} left)` : ""}`
+                    : " · No expiry date"}
+                </p>
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <p className="text-muted-foreground">No buyers match these filters.</p>
+      )}
+    </div>
+  );
+}
+
 function CustomersTab({ orders }: { orders: { userId: string; productName: string; planName: string; price: number; paymentStatus?: string; createdAt: string; id: string }[] }) {
   const { user } = useAppStore();
   const queryClient = useQueryClient();
@@ -668,6 +851,37 @@ function CustomersTab({ orders }: { orders: { userId: string; productName: strin
     },
     onError: (e) => toast.error(e instanceof Error ? e.message : "Could not update access"),
   });
+  const ban = useMutation({
+    mutationFn: (v: { userId: string; banned: boolean; reason: string }) => apiClient.setBan(v.userId, v.banned, v.reason),
+    onSuccess: async (_d, v) => {
+      toast.success(v.banned ? "Customer banned" : "Customer unbanned");
+      await queryClient.invalidateQueries({ queryKey: ["admin", "customers"] });
+    },
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Could not update the ban"),
+  });
+  const notify = useMutation({
+    mutationFn: (v: { userId: string; kind: "warning" | "notice"; message: string }) =>
+      apiClient.sendNotification(v.userId, v.kind, v.message),
+    onSuccess: (_d, v) => toast.success(v.kind === "warning" ? "Warning sent" : "Message sent"),
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Could not send"),
+  });
+  function sendNotification(c: { id: string; name: string; email: string }, kind: "warning" | "notice") {
+    const message = window.prompt(
+      `${kind === "warning" ? "Warning" : "Message"} for ${c.name || c.email}.\n\nThey will see it as a popup the next time they open the site, then in their notifications:`,
+      "",
+    );
+    if (!message?.trim()) return;
+    notify.mutate({ userId: c.id, kind, message: message.trim() });
+  }
+  function toggleBan(c: { id: string; name: string; email: string; banned: boolean }) {
+    if (c.banned) {
+      ban.mutate({ userId: c.id, banned: false, reason: "" });
+      return;
+    }
+    const reason = window.prompt(`Ban ${c.name || c.email}? They will not be able to sign in.\n\nReason (the customer will see this, optional):`, "");
+    if (reason === null) return;
+    ban.mutate({ userId: c.id, banned: true, reason: reason.trim() });
+  }
   const term = search.trim().toLowerCase();
   const rows = (q.data ?? []).filter((c) => !term || c.name.toLowerCase().includes(term) || c.email.toLowerCase().includes(term));
   return (
@@ -689,17 +903,30 @@ function CustomersTab({ orders }: { orders: { userId: string; productName: strin
                   <h2 className="flex items-center gap-2 truncate font-bold">
                     <span className="truncate">{c.name || "No name"}</span>
                     {c.isAdmin ? <span className="shrink-0 rounded-full bg-primary/15 px-2 py-0.5 text-[11px] font-bold text-primary">Admin</span> : null}
+                    {c.banned ? <span className="shrink-0 rounded-full bg-destructive/15 px-2 py-0.5 text-[11px] font-bold text-destructive">Banned</span> : null}
                   </h2>
                   <p className="truncate text-sm text-muted-foreground">{c.email}</p>
                   <p className="mt-1 text-xs text-muted-foreground">
                     Joined {day(c.joinedAt)} · {c.orderCount} orders · {formatINR(c.totalPaid)} paid
                     {c.lastOrderAt ? ` · last order ${day(c.lastOrderAt)}` : ""}
                   </p>
+                  {c.banned && c.banReason ? <p className="mt-1 truncate text-xs text-destructive">Ban reason: {c.banReason}</p> : null}
                 </button>
                 {c.id !== user?.id ? (
-                  <Button size="sm" variant="secondary" className="rounded-xl" disabled={role.isPending} onClick={() => role.mutate({ userId: c.id, admin: !c.isAdmin })}>
-                    <ShieldCheck /> {c.isAdmin ? "Remove admin" : "Make admin"}
-                  </Button>
+                  <div className="flex flex-wrap gap-2">
+                    <Button size="sm" variant="secondary" className="rounded-xl" disabled={role.isPending} onClick={() => role.mutate({ userId: c.id, admin: !c.isAdmin })}>
+                      <ShieldCheck /> {c.isAdmin ? "Remove admin" : "Make admin"}
+                    </Button>
+                    <Button size="sm" variant="secondary" className="rounded-xl" disabled={notify.isPending} onClick={() => sendNotification(c, "warning")}>
+                      <TriangleAlert /> Warn
+                    </Button>
+                    <Button size="sm" variant="secondary" className="rounded-xl" disabled={notify.isPending} onClick={() => sendNotification(c, "notice")}>
+                      <Bell /> Message
+                    </Button>
+                    <Button size="sm" variant={c.banned ? "secondary" : "destructive"} className="rounded-xl" disabled={ban.isPending} onClick={() => toggleBan(c)}>
+                      <Ban /> {c.banned ? "Unban" : "Ban"}
+                    </Button>
+                  </div>
                 ) : null}
               </div>
               {openId === c.id ? (
@@ -733,7 +960,7 @@ function ThemeForm() {
   const [fixed, setFixed] = useState(settings.themeFixed);
   const today = dailyTheme(Date.now());
   async function save() {
-    await updateSettings({ themeMode: mode, themeFixed: fixed });
+    if (!await updateSettings({ themeMode: mode, themeFixed: fixed })) return;
     await router.invalidate();
     toast.success(mode === "auto" ? "Daily theme switched on" : `Theme fixed to ${fixed}`);
   }
@@ -775,7 +1002,7 @@ function CloudinaryForm() {
     void updateSettings({
       cloudinaryCloudName: String(f.get("cloudName") ?? "").trim().slice(0, 80),
       cloudinaryUploadPreset: String(f.get("uploadPreset") ?? "").trim().slice(0, 80),
-    }).then(() => toast.success("Cloudinary details saved"));
+    }).then((saved) => { if (saved) toast.success("Cloudinary details saved"); });
   }
   return (
     <form onSubmit={onSubmit} className="glass space-y-4 rounded-3xl p-5">
@@ -796,60 +1023,3 @@ function CloudinaryForm() {
   );
 }
 
-function ImageField({ value, onChange }: { value: string; onChange: (url: string) => void }) {
-  const { settings } = useAppStore();
-  const [busy, setBusy] = useState(false);
-  const ready = !!settings.cloudinaryCloudName && !!settings.cloudinaryUploadPreset;
-  async function upload(file: File) {
-    if (!file.type.startsWith("image/")) {
-      toast.error("Please choose an image file");
-      return;
-    }
-    if (file.size > 8 * 1024 * 1024) {
-      toast.error("Image must be under 8 MB");
-      return;
-    }
-    setBusy(true);
-    try {
-      const body = new FormData();
-      body.append("file", file);
-      body.append("upload_preset", settings.cloudinaryUploadPreset);
-      const res = await fetch(`https://api.cloudinary.com/v1_1/${encodeURIComponent(settings.cloudinaryCloudName)}/image/upload`, { method: "POST", body });
-      const json = (await res.json()) as { secure_url?: string; error?: { message: string } };
-      if (!res.ok || !json.secure_url) throw new Error(json.error?.message ?? "Upload failed");
-      onChange(json.secure_url);
-      toast.success("Photo uploaded");
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Upload failed");
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <div className="space-y-2">
-      <Label htmlFor="p-image">Product photo</Label>
-      {value ? (
-        <div className="relative overflow-hidden rounded-2xl border border-border">
-          <img src={optimizedImage(value, 800)} alt="Product photo preview" className="aspect-video w-full object-cover" />
-          <Button type="button" size="sm" variant="secondary" className="absolute top-2 right-2" onClick={() => onChange("")}>
-            <Trash2 /> Remove
-          </Button>
-        </div>
-      ) : null}
-      <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2">
-        <Input id="p-image" placeholder="Paste image link, or upload" value={value} onChange={(e) => onChange(e.target.value.trim())} className="h-11 rounded-xl" />
-        <Button type="button" variant="secondary" className="h-11 rounded-xl" disabled={!ready || busy} asChild={ready && !busy}>
-          {ready && !busy ? (
-            <label className="cursor-pointer">
-              <Upload /> Upload
-              <input type="file" accept="image/*" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void upload(f); }} />
-            </label>
-          ) : (
-            <span><ImagePlus /> {busy ? "Uploading…" : "Upload"}</span>
-          )}
-        </Button>
-      </div>
-      {!ready ? <p className="text-xs text-muted-foreground">To upload, add your Cloudinary details in the Theme tab. Pasting a link works anytime.</p> : null}
-    </div>
-  );
-}

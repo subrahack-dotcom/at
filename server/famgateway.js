@@ -9,8 +9,9 @@ export function createFamGateway(apiKey) {
   async function call(pathname, params) {
     const url = new URL(pathname, BASE_URL);
     url.search = new URLSearchParams({ api_key: key, ...params }).toString();
-    const res = await fetch(url, { headers: { Accept: "application/json" } });
+    const res = await fetch(url, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(15_000) });
     const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(`FamGateway request failed (${res.status})`);
     return { ok: res.ok, data };
   }
 
@@ -27,7 +28,9 @@ export function createFamGateway(apiKey) {
       if (data?.status !== "success" || !data?.data?.order_id) {
         throw new Error(`FamGateway: ${data?.message || "order creation failed"}`);
       }
-      return { orderId: String(data.data.order_id), checkoutUrl: String(data.data.checkout_url || "") };
+      const checkoutUrl = String(data.data.checkout_url || "");
+      if (!checkoutUrl.startsWith("https://")) throw new Error("FamGateway returned an invalid checkout link");
+      return { orderId: String(data.data.order_id), checkoutUrl };
     },
 
     /** Returns true when FamGateway reports the order as paid. */

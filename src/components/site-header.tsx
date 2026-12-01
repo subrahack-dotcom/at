@@ -2,6 +2,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { LayoutDashboard, LogOut, Settings2, UserRound } from "lucide-react";
 
 import { LogoMark } from "@/components/logo";
+import { Notifications } from "@/components/notifications";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -12,6 +13,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useAppStore } from "@/lib/app-store";
+import { homePath } from "@/lib/home-path";
 
 const navLink =
   "rounded-full px-4 py-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground";
@@ -30,14 +32,16 @@ export function SiteHeader() {
       ) : null}
       <div className="border-b border-border bg-background/75 backdrop-blur-xl">
         <div className="mx-auto grid h-16 max-w-6xl grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 md:grid-cols-[auto_minmax(0,1fr)_auto]">
-          <Link to="/" className="flex min-w-0 items-center gap-2.5">
+          <Link to={homePath(Boolean(user))} className="flex min-w-0 items-center gap-2.5">
             <LogoMark />
             <span className="truncate font-display text-lg font-bold">{settings.brandName}</span>
           </Link>
           <nav className="hidden justify-center gap-1 md:flex" aria-label="Main">
-            <Link to="/" className={navLink} activeProps={navActive} activeOptions={{ exact: true }}>
-              Home
-            </Link>
+            {user ? null : (
+              <Link to="/" className={navLink} activeProps={navActive} activeOptions={{ exact: true }}>
+                Home
+              </Link>
+            )}
             <Link to="/store" className={navLink} activeProps={navActive}>
               Store
             </Link>
@@ -49,6 +53,8 @@ export function SiteHeader() {
             </Link>
           </nav>
           {user ? (
+            <div className="flex items-center gap-2">
+            <Notifications />
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button
@@ -84,6 +90,7 @@ export function SiteHeader() {
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
+            </div>
           ) : (
             <div className="flex items-center gap-2">
               <Button asChild variant="ghost" className="hidden rounded-full sm:inline-flex">

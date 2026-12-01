@@ -1,7 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { getRouteApi } from "@tanstack/react-router";
 import { millisecondsUntilIndiaMidnight, resolveTheme, type ThemeId } from "@/lib/daily-theme";
-import { THEME_LOGOS } from "@/lib/theme-logos";
 
 const rootApi = getRouteApi("__root__");
 const DailyThemeContext = createContext<ThemeId>("blue");
@@ -23,7 +22,7 @@ export function DailyThemeProvider({ children }: { children: ReactNode }) {
       setTheme(next);
       const favicon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
       if (favicon) {
-        favicon.href = THEME_LOGOS[next].url;
+        favicon.href = `/favicons/${next}.png`;
         favicon.type = "image/png";
       }
       clearTimeout(timer);

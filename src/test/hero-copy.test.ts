@@ -43,3 +43,26 @@ describe("home hero copy", () => {
     expect(s.supportTelegram).toBe("apnatech");
   });
 });
+
+describe("owner's public photo upload settings", () => {
+  it("leaves upload unconfigured until the owner saves the admin settings", () => {
+    const settings = withHeroDefaults(null);
+    expect(settings.cloudinaryCloudName).toBe("");
+    expect(settings.cloudinaryUploadPreset).toBe("");
+    const emptySettings = withHeroDefaults(written);
+    expect(emptySettings.cloudinaryCloudName).toBe("");
+    expect(emptySettings.cloudinaryUploadPreset).toBe("");
+  });
+
+  it("preserves an admin's saved upload configuration", () => {
+    const settings = withHeroDefaults({ ...written, cloudinaryCloudName: "another-cloud", cloudinaryUploadPreset: "another-preset" });
+    expect(settings.cloudinaryCloudName).toBe("another-cloud");
+    expect(settings.cloudinaryUploadPreset).toBe("another-preset");
+  });
+
+  it("does not invent a preset for a partially saved configuration", () => {
+    const settings = withHeroDefaults({ ...written, cloudinaryCloudName: "another-cloud" });
+    expect(settings.cloudinaryCloudName).toBe("another-cloud");
+    expect(settings.cloudinaryUploadPreset).toBe("");
+  });
+});

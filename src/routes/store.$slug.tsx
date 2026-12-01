@@ -36,6 +36,10 @@ export const Route = createFileRoute("/store/$slug")({
         { property: "og:description", content: description },
         { property: "og:type", content: "product" },
         { name: "twitter:card", content: "summary_large_image" },
+        ...(seed?.imageUrl.startsWith("https://") ? [
+          { property: "og:image", content: optimizedImage(seed.imageUrl, 1200) },
+          { name: "twitter:image", content: optimizedImage(seed.imageUrl, 1200) },
+        ] : []),
       ],
     };
   },
@@ -59,6 +63,7 @@ function ProductPage() {
   const [placed, setPlaced] = useState<{ projectName: string; telegram: string; planName: string } | null>(null);
   // Leave for the dashboard only once the drawer has finished closing, so the new page opens at the top.
   const [leaving, setLeaving] = useState(false);
+  const [saving, setSaving] = useState(false);
   useEffect(() => {
     if (!leaving) return;
     const t = setTimeout(() => void navigate({ to: "/dashboard" }), 500);
@@ -93,7 +98,6 @@ function ProductPage() {
     setOpen(true);
   }
 
-  const [saving, setSaving] = useState(false);
   async function confirm(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!product || !plan) return;
@@ -182,7 +186,7 @@ function ProductPage() {
               role="radiogroup"
               aria-label="Plan"
               className="glass grid gap-1 rounded-2xl p-1"
-              style={{ gridTemplateColumns: `repeat(${product.plans.length}, minmax(0, 1fr))` }}
+              style={{ gridTemplateColumns: `repeat(${Math.min(product.plans.length, 3)}, minmax(0, 1fr))` }}
             >
               {product.plans.map((p) => {
                 const selected = plan.id === p.id;

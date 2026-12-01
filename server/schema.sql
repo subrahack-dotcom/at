@@ -84,6 +84,8 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_status text NOT NULL DEFAULT
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_ref text;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_utr text;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS paid_at timestamptz;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS expires_at timestamptz;
+CREATE INDEX IF NOT EXISTS orders_expires_idx ON orders (expires_at);
 CREATE INDEX IF NOT EXISTS orders_payment_ref_idx ON orders (payment_ref);
 CREATE INDEX IF NOT EXISTS orders_user_id_created_idx ON orders (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS orders_created_idx ON orders (created_at DESC);
@@ -121,3 +123,18 @@ ALTER TABLE site_settings ADD COLUMN IF NOT EXISTS theme_fixed text NOT NULL DEF
 ALTER TABLE site_settings ADD COLUMN IF NOT EXISTS cloudinary_cloud_name text NOT NULL DEFAULT '';
 ALTER TABLE site_settings ADD COLUMN IF NOT EXISTS cloudinary_upload_preset text NOT NULL DEFAULT '';
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_note text NOT NULL DEFAULT '';
+
+-- User bans (safe to re-run)
+ALTER TABLE users ADD COLUMN IF NOT EXISTS banned_at timestamptz;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS ban_reason text NOT NULL DEFAULT '';
+
+-- Warnings and messages from the admin to one customer (safe to re-run)
+CREATE TABLE IF NOT EXISTS user_notifications (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind text NOT NULL DEFAULT 'notice' CHECK (kind IN ('warning', 'notice')),
+  message text NOT NULL,
+  seen_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS user_notifications_user_created_idx ON user_notifications (user_id, created_at DESC);

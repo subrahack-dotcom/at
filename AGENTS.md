@@ -34,3 +34,8 @@ use the editor.
 - Frontend runs in SPA mode and calls the API only through `src/lib/api-client.ts` with `VITE_API_URL` — keeps Vercel build static and keyless.
 - `server/schema.sql` changes must be additive (`IF NOT EXISTS`) — it runs on every server boot against live data.
 - Admin access = env admin login or `users.role = 'admin'` checked server-side per request — no hardcoded admins.
+- Product photo selection lives in ProductPhotoField and uploads directly to Cloudinary with a public unsigned preset; keep secrets out of the browser and block product saving during upload.
+- Resolve Cloudinary configuration exclusively from saved admin settings; leave empty fields empty so account-specific fallbacks cannot override the owner's setup.
+- Railway async route handlers use production-safety's asyncRoute and central error middleware to prevent rejected database calls from crashing Express 4.
+- Generate compact public favicons from the existing theme logos; daily theme changes use those icons rather than full-size logo images.
+- Admin save operations return success explicitly; close editors and announce success only after the API confirms the write.
